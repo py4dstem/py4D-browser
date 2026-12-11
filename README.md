@@ -28,6 +28,16 @@ Run `py4DGUI` in your terminal to open the GUI. Then just drag and drop a 4D-STE
 
 Preferences and UI state are stored in a single INI file (`GUI_config.ini` in the platform user-config directory). [CONFIG.md](CONFIG.md) documents every setting the browser and its built-in plugins read, and how plugins should use the shared settings object.
 
+## New in Version 1.7
+
+* **Result-pane ROIs** — a plugin that drives the result pane (with `register_result_callback`) can now place ROIs, boxes and markers in it through the plugin API: `add_result_roi(item)` / `remove_result_roi(item)`. This is what lets an EWPC/cepstrum plugin draw its spot windows on top of the result pane without touching the viewer's widgets.
+* **Giving the result pane back** — `release_result_callback()` lets a plugin that was driving the result pane hand it back to the browser's own **Virtual Image FFT** handler, running its own `cleanup` and resetting the Result View menu. Previously a plugin could only lose the pane by the user picking another Result View item or another plugin registering.
+* **Plugin toolbars** — `add_toolbar(title, area)` / `remove_toolbar(toolbar)` let a plugin carry its workflow in a toolbar of the main window without declaring `full_access`.
+* **Detaching a tab ROI** — `tab.remove_roi(roi)` detaches a ROI a plugin added to its own virtual-image tab, without closing the tab; the item survives and can be re-attached.
+* **Full tab names on hover** — virtual-image tab labels now carry their full title as a tooltip, so a plugin tab elided to "..." by a narrow pane can still be read.
+
+The plugin-facing additions are documented in [PLUGINS.md](PLUGINS.md).
+
 ## New in Version 1.6
 
 * **Virtual image tabs** — the virtual-image pane now holds multiple tabs. Switch between them with Ctrl+Tab / Ctrl+Shift+Tab.
@@ -38,7 +48,7 @@ Preferences and UI state are stored in a single INI file (`GUI_config.ini` in th
 
 ## Plugin interface
 
-As of version 1.3.0, the browser supports plugins that extend its functionality. The current **v1.6** plugin API lets a plugin add virtual-image tabs and 3D volume tabs, set scale bars, respond to data and result updates, and place ROIs on the built-in views. A few plugins ship with the browser and make good examples:
+As of version 1.3.0, the browser supports plugins that extend its functionality. The current **v1.7** plugin API lets a plugin add virtual-image tabs and 3D volume tabs, set scale bars, respond to data and result updates, and place ROIs on the built-in views — including the result pane. A few plugins ship with the browser and make good examples:
 
 * **Calibration** — calibrates the scale bars using known physical distances.
 * **Copy Image to Tab** — copies the currently-displayed virtual image or diffraction pattern into a new tab.

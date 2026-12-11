@@ -18,6 +18,7 @@ from PyQt5.QtWidgets import (
     QShortcut,
     QVBoxLayout,
     QStackedLayout,
+    QToolBar,
 )
 
 from py4DSTEM import DataCube
@@ -98,6 +99,8 @@ class DataViewer(QMainWindow):
         remove_diffraction_roi,
         add_real_space_roi,
         remove_real_space_roi,
+        add_result_roi,
+        remove_result_roi,
         update_realspace_detector,
         update_diffraction_detector,
         nudge_real_space_selector,
@@ -128,6 +131,7 @@ class DataViewer(QMainWindow):
 
     from py4D_browser.signals import (
         register_result_callback,
+        release_result_callback,
         set_internal_result_callback,
     )
 
@@ -695,6 +699,9 @@ class DataViewer(QMainWindow):
         img_fft_action.setChecked(True)
         self.result_menu.addAction(img_fft_action)
         self.result_source_action_group.addAction(img_fft_action)
+        # The handler a released result pane goes back to; see
+        # release_result_callback in signals.py.
+        self.result_default_action = img_fft_action
 
         img_complex_fft_action = QAction("Virtual Image FFT (complex)", self)
         img_complex_fft_action.setCheckable(True)
@@ -883,6 +890,7 @@ class DataViewer(QMainWindow):
         # (setTabButton(0, ..., None)), so it has no "X".
         self.virtual_image_tab_widget = QTabWidget()
         self.virtual_image_tab_widget.addTab(self.real_space_widget, "Virtual Image")
+        self._set_tab_label(0, "Virtual Image")
         self.virtual_image_tab_widget.setTabsClosable(True)
         self.virtual_image_tab_widget.tabBar().tabCloseRequested.connect(
             self._on_tab_close_requested
@@ -1045,6 +1053,47 @@ class DataViewer(QMainWindow):
         )
         self.statusBar().addPermanentWidget(self.result_rescale_button)
 
+    ########## plugin toolbars (plugin API v1.7) ##########
+
+    def add_toolbar(self, title: Optional[str] = None, area=None) -> QToolBar:
+        """
+        Create a :class:`~PyQt5.QtWidgets.QToolBar` in the main window, and
+        return it for the plugin to fill in.
+
+        This is the supported way for a plugin to carry its workflow in a
+        toolbar of its own: the browser owns the window, so the plugin does not
+        need ``full_access`` to reach it. The toolbar is placed in ``area``
+        (default ``QtCore.Qt.TopToolBarArea``) and is shown; the plugin then
+        adds actions, separators and widgets to it as usual.
+
+        ``title`` names the toolbar — it is the label Qt shows for it in the
+        window's right-click **Toolbars** menu — and is optional, but a toolbar
+        without one is much harder for the user to find and toggle.
+
+        Detach it again with :meth:`remove_toolbar`. The plugin owns the
+        toolbar's lifetime: it is removed, not deleted, so it can be filled in
+        and re-added.
+        """
+        if area is None:
+            area = QtCore.Qt.TopToolBarArea
+        toolbar = QToolBar(title, self) if title else QToolBar(self)
+        self.addToolBar(area, toolbar)
+        return toolbar
+
+    def remove_toolbar(self, toolbar: QToolBar) -> QToolBar:
+        """
+        Detach a toolbar added with :meth:`add_toolbar`, hiding it and taking it
+        out of the window's layout.
+
+        Returns the toolbar. It is **detached, not deleted** — the plugin owns
+        its lifetime, so it can be filled in and re-added, or deleted when the
+        plugin is done with it. Safe to call on a toolbar that is not attached
+        (nothing happens), and on ``None``.
+        """
+        if toolbar is not None:
+            self.removeToolBar(toolbar)
+        return toolbar
+
     ########## virtual-image tabs (plugin API v1.6) ##########
 
     def create_virtual_image_tab(
@@ -1087,6 +1136,7 @@ class DataViewer(QMainWindow):
         # tab bar's native close button; the default tab's is suppressed by the
         # _refresh_tab_bar() call below.
         self.virtual_image_tab_widget.addTab(tab.widget, title)
+        self._set_tab_label(self.virtual_image_tab_widget.count() - 1, title)
         self.virtual_image_tabs.append(tab)
         if select:
             # The new tab was just appended, so it is the last index. Selecting
@@ -1126,6 +1176,7 @@ class DataViewer(QMainWindow):
         # tab bar's native close button; the default tab's is suppressed by the
         # _refresh_tab_bar() call below.
         self.virtual_image_tab_widget.addTab(tab.widget, title)
+        self._set_tab_label(self.virtual_image_tab_widget.count() - 1, title)
         self.virtual_image_tabs.append(tab)
         if select:
             # The new tab was just appended, so it is the last index. Selecting
@@ -1213,6 +1264,22 @@ class DataViewer(QMainWindow):
         # SH_TabBar_CloseButtonPosition is QTabBar.RightSide (0) or
         # QTabBar.LeftSide (1).
         return QTabBar.LeftSide if side == QTabBar.LeftSide else QTabBar.RightSide
+
+    def _set_tab_label(self, index: int, title: str):
+        """
+        Set tab ``index``'s label *and* its hover tooltip to ``title``.
+
+        A long title elides to "..." — to make room for the native close button
+        and for the neighbouring tabs — so the full name is worth a tooltip
+        whenever it is set. It is set unconditionally rather than only when the
+        text is actually clipped: whether a title fits depends on the window
+        width and on how many tabs are open, so a tab that is truncated now may
+        fit after a resize, and the reverse. QTabBar shows the tip on hover
+        itself, and QTabWidget keeps the tips in step with the tab indices as
+        tabs are closed and inserted, so there is nothing to track here.
+        """
+        self.virtual_image_tab_widget.setTabText(index, title)
+        self.virtual_image_tab_widget.setTabToolTip(index, title)
 
     def _refresh_tab_bar(self):
         """
@@ -1413,7 +1480,9 @@ class DataViewer(QMainWindow):
         """Update the pane's tab label for ``tab`` to its current title."""
         for i in range(self.virtual_image_tab_widget.count()):
             if self.virtual_image_tab_widget.widget(i) is tab.widget:
-                self.virtual_image_tab_widget.setTabText(i, tab.title)
+                # The label and its tooltip move together, so a rename shows the
+                # new name on hover too (see _set_tab_label).
+                self._set_tab_label(i, tab.title)
                 break
         if self.is_virtual_image_tab_visible(tab):
             # The statistics menu shows the visible tab's name, so refresh

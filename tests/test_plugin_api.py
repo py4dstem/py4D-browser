@@ -26,7 +26,7 @@ from py4D_browser.plugin_api import (
     "requested",
     [
         (1, 3),  # older minor: still compatible (additive within a major)
-        (1, 6),  # the latest 1.x
+        (1, 7),  # the latest 1.x
         (1, 3, 0),  # extra entries beyond (major, minor) are ignored
         [1, 3],  # any indexable (major, minor) pair works
     ],
@@ -39,7 +39,7 @@ def test_resolve_compatible_versions(requested):
 @pytest.mark.parametrize(
     "requested",
     [
-        (1, 7),  # minor ahead of the latest 1.x
+        (1, 8),  # minor ahead of the latest 1.x
         (1, 9),
         (2, 0),  # major not provided at all
         (99, 0),
@@ -70,13 +70,13 @@ def test_resolve_bad_shapes_raise(requested):
 def test_error_message_names_both_versions():
     with pytest.raises(PluginAPIVersionError, match=r"v1\.9") as excinfo:
         resolve_api_class((1, 9))
-    assert "v1.6" in str(excinfo.value)  # the version the browser provides
+    assert "v1.7" in str(excinfo.value)  # the version the browser provides
 
 
 def test_registry_and_api_version_agree():
-    assert API_VERSION == (1, 6)
+    assert API_VERSION == (1, 7)
     assert PluginAPI is SUPPORTED_API_VERSIONS[1][1]
-    assert PluginAPI1.api_version == (1, 6)
+    assert PluginAPI1.api_version == (1, 7)
 
 
 ########## API surface ##########
@@ -85,7 +85,7 @@ def test_registry_and_api_version_agree():
 def test_api_exposes_v1_surface(viewer):
     api = PluginAPI(viewer)
 
-    assert api.api_version == (1, 6)
+    assert api.api_version == (1, 7)
 
     # datacube is readable (None: no dataset loaded)
     assert api.datacube is viewer.datacube
@@ -123,10 +123,15 @@ def test_api_exposes_v1_surface(viewer):
         "set_scalebar",
         "set_datacube",
         "register_result_callback",
+        "release_result_callback",
         "add_diffraction_roi",
         "remove_diffraction_roi",
         "add_real_space_roi",
         "remove_real_space_roi",
+        "add_result_roi",
+        "remove_result_roi",
+        "add_toolbar",
+        "remove_toolbar",
         "get_diffraction_detector",
         "get_virtual_image_detector",
         "create_virtual_image_tab",
@@ -161,18 +166,20 @@ def test_api_exposes_v1_surface(viewer):
 
 def test_plugin_api_contract_is_stable(viewer):
     """
-    The v1.6 compatibility contract, asserted by behavior, not by identity.
+    The major-version-1 compatibility contract, asserted by behavior, not by
+    identity.
 
-    This is the gate that protects existing 1.6 plugins. It checks that
-    every name a 1.6 plugin may touch is present and usable — methods are
-    callable, signals expose connect/disconnect/emit, the data and Qt
-    accessors are readable, ``api_version`` is a concrete ``(major, minor)``
-    pair, and ``datacube`` is read-only — but it deliberately makes NO
-    identity or concrete-class assertions. It depends only on ``api`` (never
-    on the viewer's internal attribute layout), so a future release may
-    replace the implementation behind these names with a broker object that
-    bridges the 1.6 surface to new internals, and this test must keep
-    passing in that case.
+    This is the gate that protects every plugin written against major 1 —
+    the v1.6 surface and the v1.7 additions alike. It checks that every name
+    such a plugin may touch is present and usable — methods are callable,
+    signals expose connect/disconnect/emit, the data and Qt accessors are
+    readable, ``api_version`` is a concrete ``(major, minor)`` pair, and
+    ``datacube`` is read-only — but it deliberately makes NO identity or
+    concrete-class assertions. It depends only on ``api`` (never on the
+    viewer's internal attribute layout), so a future release may replace the
+    implementation behind these names with a broker object that bridges the
+    v1 surface to new internals, and this test must keep passing in that
+    case.
     """
     api = PluginAPI(viewer)
 
@@ -181,7 +188,7 @@ def test_plugin_api_contract_is_stable(viewer):
     assert len(api.api_version) == 2
     assert all(isinstance(v, int) for v in api.api_version)
 
-    # Every 1.6 method must be present and callable.
+    # Every v1 method must be present and callable.
     methods = (
         "set_virtual_image",
         "set_diffraction_image",
@@ -190,10 +197,15 @@ def test_plugin_api_contract_is_stable(viewer):
         "refresh_result_scale_bar",
         "set_datacube",
         "register_result_callback",
+        "release_result_callback",
         "add_diffraction_roi",
         "remove_diffraction_roi",
         "add_real_space_roi",
         "remove_real_space_roi",
+        "add_result_roi",
+        "remove_result_roi",
+        "add_toolbar",
+        "remove_toolbar",
         "get_diffraction_detector",
         "get_virtual_image_detector",
         "create_virtual_image_tab",
@@ -204,7 +216,7 @@ def test_plugin_api_contract_is_stable(viewer):
         assert hasattr(api, name), f"missing method: {name}"
         assert callable(getattr(api, name)), f"method not callable: {name}"
 
-    # Every 1.6 signal must expose the standard PyQt connection surface.
+    # Every v1 signal must expose the standard PyQt connection surface.
     signals = (
         "signal_diffraction_data_changed",
         "signal_virtual_image_data_changed",
@@ -235,7 +247,7 @@ def test_plugin_api_contract_is_stable(viewer):
         assert hasattr(api, name), f"missing attribute: {name}"
         getattr(api, name)  # reading must not raise
 
-    # Behavioral invariants a 1.6 plugin relies on (duck-typed, no identity).
+    # Behavioral invariants a v1 plugin relies on (duck-typed, no identity).
     assert isinstance(api.virtual_image_tabs, list)
     assert isinstance(api.qt_window, QWidget)
     with pytest.raises(AttributeError):
@@ -407,6 +419,191 @@ def test_add_remove_roi_on_built_in_views(viewer):
     assert api.add_diffraction_roi(diff_item) is diff_item
     assert diff_view.scene().items().count(diff_item) == 1
     api.remove_diffraction_roi(diff_item)
+
+
+def test_add_remove_result_roi(viewer):
+    import pyqtgraph as pg
+
+    api = PluginAPI(viewer)
+
+    result_view = viewer.fft_widget.getView()
+    diff_view = viewer.diffraction_space_widget.getView()
+    rs_view = viewer.real_space_widget.getView()
+
+    item = pg.InfiniteLine(pos=2.0, pen=pg.mkPen("r"))
+
+    # attach: the API returns the (same) item, and it lands in the result
+    # pane's 2D view's scene — the view that shows the built-in FFT/EWPC or a
+    # plugin-driven result image.
+    assert api.add_result_roi(item) is item
+    assert result_view.scene().items().count(item) == 1
+    # and in no other built-in view's scene.
+    assert diff_view.scene().items().count(item) == 0
+    assert rs_view.scene().items().count(item) == 0
+
+    # detach: removed from the scene, but the item itself survives (not
+    # deleted), so a plugin can re-attach it later.
+    assert api.remove_result_roi(item) is item
+    assert result_view.scene().items().count(item) == 0
+
+    # re-attach still works after a detach.
+    assert api.add_result_roi(item) is item
+    assert result_view.scene().items().count(item) == 1
+    api.remove_result_roi(item)
+
+
+def test_add_remove_toolbar(viewer):
+    """
+    A plugin can carry its workflow in a toolbar of the main window without
+    ``full_access`` (new in v1.7).
+    """
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QAction, QToolBar
+
+    api = PluginAPI(viewer)
+
+    tb = api.add_toolbar("My Plugin")
+
+    # The browser builds it, parents it to the main window (not to some stray
+    # widget) and hands it back for the plugin to fill in.
+    assert isinstance(tb, QToolBar)
+    assert tb.windowTitle() == "My Plugin"
+    assert tb.parent() is viewer
+    assert tb.parent().window() is viewer
+    assert viewer.toolBarArea(tb) == Qt.TopToolBarArea      # ... in the top area, by default
+
+    # Anything added to it afterwards is its own (a separator shows up as the
+    # widget action Qt uses to lay it out, hence the slice).
+    action = QAction("Run", viewer)
+    tb.addAction(action)
+    tb.addSeparator()
+    assert tb.actions()[:1] == [action]
+
+    # Detach: out of the window's layout, but not deleted — the plugin owns its
+    # lifetime, so it can be re-added.
+    assert api.remove_toolbar(tb) is tb
+    assert viewer.toolBarArea(tb) == Qt.NoToolBarArea
+    assert viewer.addToolBar(Qt.LeftToolBarArea, tb) is None    # ...Qt's own way back in
+    assert viewer.toolBarArea(tb) == Qt.LeftToolBarArea
+    api.remove_toolbar(tb)
+    tb.deleteLater()
+
+    # A title is optional (the toolbar just has nothing to show for itself in
+    # the window's Toolbars menu), and the area is selectable.
+    other = api.add_toolbar(area=Qt.BottomToolBarArea)
+    assert other.windowTitle() == ""
+    assert viewer.toolBarArea(other) == Qt.BottomToolBarArea
+    api.remove_toolbar(other)
+    other.deleteLater()
+
+    # Detaching a toolbar that is not attached — or None — does nothing.
+    assert api.remove_toolbar(tb) is tb
+    assert api.remove_toolbar(None) is None
+
+
+def test_release_result_callback(viewer):
+    """
+    A plugin can *initiate* giving up a result pane it was driving, and the pane
+    comes back to the built-in Virtual Image FFT handler (new in v1.7).
+    """
+    api = PluginAPI(viewer)
+
+    # Without this the pane is left driven by a callback no test owns, and the
+    # viewer fixture is session-scoped.
+    try:
+        fired, cleaned = [], []
+
+        api.register_result_callback(
+            "My plugin",
+            cleanup=lambda: cleaned.append(True),
+            callback_diffraction_pattern_changed=lambda: fired.append(True),
+        )
+
+        # The menu marks the plugin as the (informational) result handler, and
+        # the plugin's callback is live on the diffraction signal.
+        assert viewer.result_source_action_group.checkedAction() is viewer.result_other_action
+        assert viewer.result_other_action.text() == "My plugin"
+        viewer.signal_diffraction_data_changed.emit()
+        assert fired == [True]
+
+        # Release: the registered cleanup runs, the callbacks are disconnected,
+        # the menu goes back to the built-in handler, and that handler redraws.
+        api.release_result_callback()
+        assert cleaned == [True]
+        assert viewer.result_source_action_group.checkedAction() is viewer.result_default_action
+        assert viewer.result_default_action.text() == "Virtual Image FFT"
+        assert viewer.result_other_action.text() == "Plugin"   # ... and the placeholder is reset
+        viewer.signal_diffraction_data_changed.emit()
+        assert fired == [True]                                 # the plugin's callback is gone
+
+        # Safe to call again, and safe when no plugin is driving the pane.
+        api.release_result_callback()
+        api.release_result_callback()
+        assert cleaned == [True]                               # the cleanup ran exactly once
+    finally:
+        api.release_result_callback()
+
+
+def test_release_result_callback_redraws_the_default_mode(viewer):
+    """
+    Releasing the pane must put the Result View menu back on **Virtual Image
+    FFT** even when the menu was showing a different built-in mode — otherwise
+    ``update_fft_view`` would keep reading that mode and the pane would stay on
+    a handler the plugin no longer drives.
+    """
+    api = PluginAPI(viewer)
+    vimg = np.arange(64, dtype=np.float32).reshape(8, 8)
+    api.set_virtual_image(vimg, reset=True)   # ... so the built-in handler has something to draw
+
+    try:
+        api.register_result_callback("My plugin", cleanup=None)
+        # What the Result View menu would show after the user picked "EWPC".
+        ewpc = [
+            a
+            for a in viewer.result_source_action_group.actions()
+            if a.text() == "EWPC"
+        ][0]
+        viewer.result_default_action.setChecked(False)
+        ewpc.setChecked(True)
+        assert viewer.result_source_action_group.checkedAction() is ewpc
+
+        api.release_result_callback()
+
+        assert viewer.result_source_action_group.checkedAction() is viewer.result_default_action
+        # ... and the built-in handler redrew, as the default mode, not as EWPC.
+        assert viewer._result_fft_mode == "Virtual Image FFT"
+        assert viewer.fft_widget_text.textItem.toPlainText() == "Virtual Image FFT"
+        assert viewer.unscaled_fft_image.shape == (8, 8)
+    finally:
+        api.release_result_callback()
+        viewer.result_default_action.setChecked(True)
+
+
+def test_cleanup_that_releases_the_pane_runs_once(viewer):
+    """
+    A ``cleanup`` is allowed to hand the pane back itself — that is exactly what
+    a plugin does when its own mode is switched off. Doing so re-enters the
+    registration machinery, which must not run the same cleanup a second time.
+    """
+    api = PluginAPI(viewer)
+    runs = []
+
+    def cleanup():
+        runs.append(True)
+        if len(runs) == 1:                 # only the first pass gives the pane back
+            api.release_result_callback()
+
+    try:
+        api.register_result_callback("My plugin", cleanup=cleanup)
+        api.release_result_callback()
+        assert runs == [True]              # ... not [True, True]
+
+        # A second plugin replacing the first runs the first one's cleanup once.
+        api.register_result_callback("Other plugin", cleanup=lambda: runs.append("other"))
+        api.register_result_callback("Third plugin", cleanup=None)
+        assert runs == [True, "other"]
+    finally:
+        api.release_result_callback()
 
 
 ########## Autoscale (configured percentile range) ##########
@@ -1380,6 +1577,72 @@ def test_default_tab_has_no_close_button(viewer):
             api.close_virtual_image_tab(tab)
 
 
+def _tab_tooltip(viewer, index):
+    """
+    The tooltip QTabBar would show for tab ``index`` when hovered.
+
+    QTabWidget has no getter for a tab's tooltip, so this drives the hover the
+    way Qt does — a ToolTip help event at the tab's centre, which QTabBar
+    answers by showing the tip — which is exactly the behaviour under test.
+    """
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtGui import QHelpEvent
+    from PyQt5.QtWidgets import QApplication, QToolTip
+
+    tab_widget = viewer.virtual_image_tab_widget
+    bar = tab_widget.tabBar()
+    pos = bar.tabRect(index).center()
+    QApplication.instance().sendEvent(
+        bar, QHelpEvent(QEvent.ToolTip, pos, tab_widget.mapToGlobal(pos))
+    )
+    return QToolTip.text() if QToolTip.isVisible() else None
+
+
+def test_tab_labels_have_their_full_name_as_a_tooltip(viewer):
+    # A long title elides to "..." on the tab, so the full name is kept as the
+    # tab's hover tooltip. It is set for every tab, including the built-in one.
+    tab_widget = viewer.virtual_image_tab_widget
+    assert _tab_tooltip(viewer, 0) == tab_widget.tabBar().tabText(0) == "Virtual Image"
+
+    api = PluginAPI(viewer)
+    long_title = "Cepstral strain — principal strains and dilatation"
+    tab = api.create_virtual_image_tab(long_title)
+    try:
+        assert tab_widget.tabBar().tabText(1) == long_title
+        assert _tab_tooltip(viewer, 1) == long_title
+
+        # renaming moves the label and the tooltip together
+        tab.title = "Principal strains"
+        assert tab_widget.tabBar().tabText(1) == "Principal strains"
+        assert _tab_tooltip(viewer, 1) == "Principal strains"
+
+        # a volume tab's label is tooltip-covered the same way
+        vol = api.create_volume_tab("Reconstruction volume")
+        try:
+            assert _tab_tooltip(viewer, 2) == "Reconstruction volume"
+        finally:
+            api.close_virtual_image_tab(vol)
+
+        # closing a tab keeps the surviving tabs' tooltips aligned with them:
+        # QTabWidget shifts the tips along with the tab indices
+        second = api.create_virtual_image_tab("Second tab")
+        try:
+            assert _tab_tooltip(viewer, 2) == "Second tab"
+            api.close_virtual_image_tab(tab)  # closes index 1
+            assert [tab_widget.tabBar().tabText(i) for i in range(tab_widget.count())] == [
+                "Virtual Image",
+                "Second tab",
+            ]
+            assert _tab_tooltip(viewer, 0) == "Virtual Image"
+            assert _tab_tooltip(viewer, 1) == "Second tab"
+        finally:
+            if not second.closed:
+                api.close_virtual_image_tab(second)
+    finally:
+        if not tab.closed:
+            api.close_virtual_image_tab(tab)
+
+
 def test_virtual_image_tab_rois_and_annotations(viewer):
     import pyqtgraph as pg
 
@@ -1401,6 +1664,45 @@ def test_virtual_image_tab_rois_and_annotations(viewer):
         assert line.scene() is scene
     finally:
         api.close_virtual_image_tab(tab)
+
+
+def test_tab_remove_roi_detaches_but_keeps_the_item(viewer):
+    """
+    `remove_roi` is the inverse of `add_roi`: the ROI leaves the tab's view and
+    the tab stops tracking it, but the item survives so a plugin can re-attach
+    it -- which is what lets a plugin retire a selection without losing it.
+    """
+    import pyqtgraph as pg
+
+    api = PluginAPI(viewer)
+    tab = api.create_virtual_image_tab("Test")
+    other = api.create_virtual_image_tab("Other")
+    try:
+        roi = pg.ROI([1, 1], [5, 5])
+        tab.add_roi(roi)
+        scene = tab.image_view.getView().scene()
+        assert roi.scene() is scene
+
+        assert tab.remove_roi(roi) is roi
+        assert tab.rois == []
+        assert roi.scene() is None              # detached from the view ...
+        assert viewer.virtual_image_tab_widget.count() == 3  # ... but the tab stays open
+
+        # the item is alive: it can be re-attached, here to the other tab
+        assert other.add_roi(roi) is roi
+        assert other.rois == [roi]
+        assert roi.scene() is other.image_view.getView().scene()
+        assert tab.rois == []
+
+        # an ROI the tab does not have is an error, not a silent no-op
+        try:
+            tab.remove_roi(roi)
+            assert False, "expected ValueError for an ROI that is not on the tab"
+        except ValueError:
+            pass
+    finally:
+        for t in (tab, other):
+            api.close_virtual_image_tab(t)
 
 
 def test_close_virtual_image_tab_cleans_up(viewer):

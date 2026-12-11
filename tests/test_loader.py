@@ -152,6 +152,36 @@ def test_post_init_receives_same_objects(viewer, load_fake_plugins):
     assert plugin.post_init_api is plugin.api
 
 
+########## Toolbars without full_access ##########
+
+
+def test_toolbar_is_reachable_without_full_access(viewer, load_fake_plugins):
+    """
+    A plain plugin (no ``full_access``, so no ``parent``) can still carry its
+    workflow in a toolbar of the main window, through the v1.7 API (new in
+    v1.7). Before that, the toolbar area was only reachable via ``full_access``.
+    """
+    from PyQt5.QtCore import Qt
+
+    def post_init(self, **kwargs):
+        self.toolbar = self.api.add_toolbar("Test Toolbar")
+
+    plugin_cls = make_plugin(
+        "toolbar", api_version=(1, 7), post_init=post_init
+    )
+
+    loaded = load_fake_plugins([("toolbar", plugin_cls)])
+
+    plugin = loaded[0]["plugin"]
+    assert plugin.parent is None                       # ... and it never needed the raw viewer
+    tb = plugin.toolbar
+    assert tb.parent() is viewer
+    assert tb.windowTitle() == "Test Toolbar"
+    assert viewer.toolBarArea(tb) == Qt.TopToolBarArea
+    assert viewer.remove_toolbar(tb) is tb              # and the API takes it back out again
+    assert viewer.toolBarArea(tb) == Qt.NoToolBarArea
+
+
 ########## Dev-only plugins ##########
 
 
@@ -201,15 +231,21 @@ def test_real_sample_plugins_load(viewer):
     viewer.load_plugins()
 
     ids = {entry["id"] for entry in viewer.loaded_plugins}
-    assert {
+    bundled = {
         "py4DGUI.internal.calibration",
         "py4DGUI.internal.metadata",
         "py4DGUI.internal.copy_to_tab",
-    } <= ids
+    }
+    assert bundled <= ids
     assert "py4DGUI.internal.logging" not in ids
 
+    # The contract being checked belongs to the bundled sample plugins, so
+    # scope the loop to them: they use the standard (non-full-access) mode,
+    # so they are passed the API object only (no `parent`). Anything else in
+    # the list is a third-party plugin from the environment, whose choices
+    # about `full_access` and pinned API versions are its own business.
     for entry in viewer.loaded_plugins:
+        if entry["id"] not in bundled:
+            continue
         assert type(entry["api"]) is PluginAPI1
-        # all sample plugins use the standard (non-full-access) mode,
-        # so they are passed the API object only (no `parent`)
         assert entry["parent"] is None
