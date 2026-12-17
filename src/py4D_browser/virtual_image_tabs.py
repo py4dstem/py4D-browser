@@ -668,6 +668,22 @@ class VirtualImageTab(QtCore.QObject):
         self._rois.append(roi)
         return roi
 
+    def remove_roi(self, roi):
+        """
+        Detach a ROI previously attached with :meth:`add_roi` from this tab's
+        view and stop tracking it. The ROI itself is **not** destroyed, so a
+        plugin can re-attach it later — to this tab or to another one. Raises
+        ``ValueError`` if ``roi`` is not attached to this tab.
+        """
+        if roi not in self._rois:
+            raise ValueError("That ROI is not attached to this virtual-image tab.")
+        scene = roi.scene()
+        if scene is not None:
+            scene.removeItem(roi)
+        roi.setParentItem(None)
+        self._rois.remove(roi)
+        return roi
+
     def add_annotation(self, annotation):
         """
         Attach any pyqtgraph ``QGraphicsItem`` (line, text, path, ...) as an

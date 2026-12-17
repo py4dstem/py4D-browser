@@ -7,7 +7,11 @@ if TYPE_CHECKING:
 Registration and marshalling for callbacks/signals
 """
 
-__all__ = ["register_result_callback", "set_internal_result_callback"]
+__all__ = [
+    "register_result_callback",
+    "release_result_callback",
+    "set_internal_result_callback",
+]
 
 _registered_result_callbacks: dict[str, Optional[Callable]] = {
     "diffraction": None,
@@ -45,6 +49,25 @@ def register_result_callback(
     )
 
 
+def _check_default_result_action(self: "DataViewer"):
+    """
+    Check the built-in "Virtual Image FFT" item in the Result View menu.
+
+    ``update_fft_view`` takes its mode from the checked action, and the
+    placeholder "Plugin" item is checkable (a plugin checks it in
+    ``register_result_callback``) even though it is not user-selectable. If the
+    placeholder is still checked, ``update_fft_view`` would read "Plugin" as the
+    mode, find no scale for it and draw nothing — so anything that hands the
+    pane back must move the check onto a real handler first.
+
+    ``result_default_action`` is captured in ``_make_menus`` alongside the
+    action group, so it exists whenever a result callback can be set or
+    released — no defensive lookup here, so a wiring break shows up as the
+    AttributeError it is.
+    """
+    self.result_default_action.setChecked(True)
+
+
 def set_internal_result_callback(self: "DataViewer"):
     # Set the callbacks back to the internal ones for FFT/EWPC
     # and use the default renderer
@@ -52,6 +75,13 @@ def set_internal_result_callback(self: "DataViewer"):
     # TODO: In a future release, these actions will also
     # be handed as a plugin, but new plumbing is required
     # for plugins to add to this menu directly...
+
+    # Reached from the Result View menu, where the exclusive action group has
+    # already checked the chosen internal action — or programmatically, by a
+    # plugin releasing the pane (see release_result_callback), where nothing has
+    # checked an internal action and the placeholder is still checked.
+    if self.result_source_action_group.checkedAction() is self.result_other_action:
+        _check_default_result_action(self)
 
     self.result_other_action.setText("Plugin")
 
@@ -63,6 +93,31 @@ def set_internal_result_callback(self: "DataViewer"):
     )
 
     self.update_fft_view()
+
+
+def release_result_callback(self: "DataViewer"):
+    """
+    Give up a result pane a plugin was driving, handing it back to the browser's
+    own **Virtual Image FFT** handler.
+
+    This is the plugin-facing counterpart of :func:`register_result_callback`:
+    the registered callbacks are disconnected, the registered ``cleanup`` is run
+    (so the pane goes back to its original state), the Result View menu is put
+    back on "Virtual Image FFT", and the built-in handler redraws immediately.
+
+    It is deliberately *not* the same operation as
+    :func:`set_internal_result_callback`, which the Result View menu uses to
+    switch the built-in handler to whichever of its modes the user picked. A
+    released pane always comes back to the default one, whatever the menu
+    happened to show.
+
+    Safe to call when no plugin is driving the pane, and safe to call more than
+    once. A plugin should call this when it stops wanting the result pane (e.g.
+    when its own mode is switched off) rather than leaving a callback registered
+    that no longer draws anything.
+    """
+    _check_default_result_action(self)
+    set_internal_result_callback(self)
 
 
 def _replace_result_callbacks(
@@ -94,9 +149,14 @@ def _replace_result_callbacks(
         )
     _registered_result_callbacks["datacube"] = None
 
-    # call the cleanup function for the old plugin/handler
-    if _registered_result_callbacks["cleanup"] is not None:
-        _registered_result_callbacks["cleanup"]()
+    # call the cleanup function for the old plugin/handler. Clear the slot
+    # *before* running it: a cleanup that hands the pane back
+    # (release_result_callback) re-enters this function, and would otherwise
+    # find this same cleanup still registered and run it a second time.
+    old_cleanup = _registered_result_callbacks["cleanup"]
+    _registered_result_callbacks["cleanup"] = None
+    if old_cleanup is not None:
+        old_cleanup()
     _registered_result_callbacks["cleanup"] = cleanup
 
     # register any supplied callbacks

@@ -4,7 +4,7 @@ The versioned plugin API for py4DGUI.
 Plugins declare which version of this API they were written against with a
 class-level attribute::
 
-    api_version = (1, 6)
+    api_version = (1, 7)
 
 The loader resolves that against :data:`SUPPORTED_API_VERSIONS` and passes
 the plugin an instance of the matching API class. Within a major version the
@@ -54,14 +54,14 @@ class PluginAPIVersionError(Exception):
 
 class PluginAPI1:
     """
-    The version 1.6 plugin API (major version 1).
+    The version 1.7 plugin API (major version 1).
 
     Instances are created by the loader (or by hand for testing) with a
     reference to the DataViewer, and passed to plugins as ``api``. All
     state lives in the viewer; this object is a thin, stable facade over it.
     """
 
-    api_version = (1, 6)
+    api_version = (1, 7)
 
     def __init__(self, viewer: "DataViewer"):
         # Hold a strong reference to the viewer; the API is a facade over it.
@@ -97,15 +97,30 @@ class PluginAPI1:
         # built-in FFT/EWPC. The registration is a singleton — registering a
         # new callback replaces the previous one (and runs its cleanup).
         self.register_result_callback = partial(viewer.register_result_callback)
+        # Give the result pane back (new in v1.7): the counterpart of the
+        # registration above, for a plugin that stops driving the pane. Runs
+        # the registered cleanup, puts the Result View menu back on "Virtual
+        # Image FFT" and lets the built-in handler redraw.
+        self.release_result_callback = partial(viewer.release_result_callback)
 
         # Attach/detach pyqtgraph items (ROIs, lines, …) to the built-in
-        # diffraction and real-space views. These are the supported way for a
-        # plugin to place an ROI in a built-in view; do not reach into the
-        # viewer's widgets directly.
+        # diffraction, real-space, and result views. These are the supported
+        # way for a plugin to place an ROI in a built-in view; do not reach
+        # into the viewer's widgets directly. (The result-pane pair is new in
+        # v1.7, for a plugin that drives the result pane.)
         self.add_diffraction_roi = partial(viewer.add_diffraction_roi)
         self.remove_diffraction_roi = partial(viewer.remove_diffraction_roi)
         self.add_real_space_roi = partial(viewer.add_real_space_roi)
         self.remove_real_space_roi = partial(viewer.remove_real_space_roi)
+        self.add_result_roi = partial(viewer.add_result_roi)
+        self.remove_result_roi = partial(viewer.remove_result_roi)
+
+        # Toolbars (new in v1.7): let a plugin carry its workflow in a toolbar
+        # of its own in the main window, without full_access. `add_toolbar`
+        # creates and shows the toolbar and returns it to be filled in;
+        # `remove_toolbar` detaches it. See "Plugin toolbars" in PLUGINS.md.
+        self.add_toolbar = partial(viewer.add_toolbar)
+        self.remove_toolbar = partial(viewer.remove_toolbar)
 
         # Detector getters (see "Accessing the detectors" in PLUGINS.md)
         self.get_diffraction_detector = partial(viewer.get_diffraction_detector)
@@ -259,7 +274,7 @@ class PluginAPI1:
 # New major versions are added here; older ones are kept so that plugins
 # written against them continue to load.
 SUPPORTED_API_VERSIONS = {
-    1: (6, PluginAPI1),
+    1: (7, PluginAPI1),
 }
 
 # The newest API version provided by this browser.

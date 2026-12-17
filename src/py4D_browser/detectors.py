@@ -221,6 +221,34 @@ def remove_real_space_roi(self: "DataViewer", item):
     return item
 
 
+def add_result_roi(self: "DataViewer", item):
+    """
+    Attach a pre-built pyqtgraph item (an ROI such as ``pg.ROI``/``pg.LineROI``/
+    ``pg.PolygonROI``, or a line/text/path) to the result pane's 2D view
+    (``fft_widget``) — the view that shows the built-in FFT/EWPC or the image a
+    plugin drives via :func:`~py4D_browser.signals.register_result_callback`.
+
+    This is the supported way for a plugin that owns the result pane to place an
+    ROI or marker in it (e.g. the spot windows of an EWPC/cepstrum browser).
+
+    The plugin owns the item's lifetime; this only adds it to the view. The
+    item is returned so a plugin can chain or re-store it. Detach with
+    :func:`remove_result_roi`.
+    """
+    self.fft_widget.getView().addItem(item)
+    return item
+
+
+def remove_result_roi(self: "DataViewer", item):
+    """
+    Detach a previously-attached pyqtgraph item from the result pane's 2D view
+    (the inverse of :func:`add_result_roi`). The item is *not* deleted, so a
+    plugin may re-add it later.
+    """
+    self.fft_widget.getView().removeItem(item)
+    return item
+
+
 def update_realspace_detector(self: "DataViewer"):
     # change the shape of the detector, then update the view
 
